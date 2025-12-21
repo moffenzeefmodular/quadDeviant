@@ -289,71 +289,78 @@ void process(const ProcessArgs &args) override {
         }
     }
 
-    /////// CV BUS /////////
+/////// CV BUS /////////
 
-    float sumVoltage = 0.f;
-    for (int i = 0; i < 4; i++)
-        sumVoltage += busState[i] ? randomVoltage[i] : 0.f;
+float sumVoltage = 0.f;
+for (int i = 0; i < 4; i++)
+    sumVoltage += busState[i] ? randomVoltage[i] : 0.f;
 
-    outputs[SUMOUT_OUTPUT].setVoltage(clamp(sumVoltage, -10.f, 10.f));
-    lights[SUMLEDRED_LIGHT].setBrightness(std::max(-sumVoltage / 10.f, 0.f));
-    lights[SUMLEDGREEN_LIGHT].setBrightness(std::max(sumVoltage / 10.f, 0.f));
+float sumClamped = clamp(sumVoltage, -10.f, 10.f);
+outputs[SUMOUT_OUTPUT].setVoltage(sumClamped);
+lights[SUMLEDRED_LIGHT].setBrightness(std::max(-sumClamped / 10.f, 0.f));
+lights[SUMLEDGREEN_LIGHT].setBrightness(std::max(sumClamped / 10.f, 0.f));
 
-    float invSum = -sumVoltage;
-    outputs[INVSUMOUT_OUTPUT].setVoltage(invSum);
-    lights[INVLEDRED_LIGHT].setBrightness(std::max(-invSum / 10.f, 0.f));
-    lights[INVLEDGREEN_LIGHT].setBrightness(std::max(invSum / 10.f, 0.f));
+float invSum = clamp(-sumClamped, -10.f, 10.f);
+outputs[INVSUMOUT_OUTPUT].setVoltage(invSum);
+lights[INVLEDRED_LIGHT].setBrightness(std::max(-invSum / 10.f, 0.f));
+lights[INVLEDGREEN_LIGHT].setBrightness(std::max(invSum / 10.f, 0.f));
 
-    bool hasActive = false;
-    float maxV = -10.f;
-    float minV = 10.f;
+bool hasActive = false;
+float maxV = -10.f;
+float minV = 10.f;
 
-    for (int i = 0; i < 4; i++) {
-        if (!busState[i]) continue;
-        hasActive = true;
-        maxV = std::max(maxV, randomVoltage[i]);
-        minV = std::min(minV, randomVoltage[i]);
-    }
+for (int i = 0; i < 4; i++) {
+    if (!busState[i]) continue;
+    hasActive = true;
+    maxV = std::max(maxV, randomVoltage[i]);
+    minV = std::min(minV, randomVoltage[i]);
+}
 
-    if (!hasActive) maxV = minV = 0.f;
+if (!hasActive) maxV = minV = 0.f;
 
-    outputs[MAXOUT_OUTPUT].setVoltage(maxV);
-    outputs[MINOUT_OUTPUT].setVoltage(minV);
+maxV = clamp(maxV, -10.f, 10.f);
+minV = clamp(minV, -10.f, 10.f);
 
-    lights[MAXLEDRED_LIGHT].setBrightness(std::max(-maxV / 10.f, 0.f));
-    lights[MAXLEDGREEN_LIGHT].setBrightness(std::max(maxV / 10.f, 0.f));
-    lights[MINLEDRED_LIGHT].setBrightness(std::max(-minV / 10.f, 0.f));
-    lights[MINLEDGREEN_LIGHT].setBrightness(std::max(minV / 10.f, 0.f));
+outputs[MAXOUT_OUTPUT].setVoltage(maxV);
+outputs[MINOUT_OUTPUT].setVoltage(minV);
 
-    float pos = std::max(sumVoltage, 0.f);
-    float neg = std::min(sumVoltage, 0.f);
+lights[MAXLEDRED_LIGHT].setBrightness(std::max(-maxV / 10.f, 0.f));
+lights[MAXLEDGREEN_LIGHT].setBrightness(std::max(maxV / 10.f, 0.f));
+lights[MINLEDRED_LIGHT].setBrightness(std::max(-minV / 10.f, 0.f));
+lights[MINLEDGREEN_LIGHT].setBrightness(std::max(minV / 10.f, 0.f));
 
-    outputs[POSOUT_OUTPUT].setVoltage(pos);
-    outputs[NEGOUT_OUTPUT].setVoltage(neg);
+float pos = clamp(std::max(sumClamped, 0.f), -10.f, 10.f);
+float neg = clamp(std::min(sumClamped, 0.f), -10.f, 10.f);
 
-    lights[POSLEDGREEN_LIGHT].setBrightness(pos / 10.f);
-    lights[NEGLEDRED_LIGHT].setBrightness(-neg / 10.f);
+outputs[POSOUT_OUTPUT].setVoltage(pos);
+outputs[NEGOUT_OUTPUT].setVoltage(neg);
 
-    float full = std::abs(sumVoltage);
-    outputs[FULLOUT_OUTPUT].setVoltage(full);
-    outputs[INVFULLOUT_OUTPUT].setVoltage(-full);
+lights[POSLEDGREEN_LIGHT].setBrightness(pos / 10.f);
+lights[NEGLEDRED_LIGHT].setBrightness(-neg / 10.f);
 
-    lights[FULLLEDGREEN_LIGHT].setBrightness(full / 10.f);
-    lights[INVFULLLEDRED_LIGHT].setBrightness(full / 10.f);
+float full = clamp(std::abs(sumClamped), -10.f, 10.f);
+outputs[FULLOUT_OUTPUT].setVoltage(full);
+outputs[INVFULLOUT_OUTPUT].setVoltage(clamp(-full, -10.f, 10.f));
 
-    float avg = hasActive ? (sumVoltage / 4.f) : 0.f;
-    outputs[AVGOUT_OUTPUT].setVoltage(avg);
+lights[FULLLEDGREEN_LIGHT].setBrightness(full / 10.f);
+lights[INVFULLLEDRED_LIGHT].setBrightness(full / 10.f);
 
-    lights[AVGLEDRED_LIGHT].setBrightness(std::max(-avg / 10.f, 0.f));
-    lights[AVGLEDGREEN_LIGHT].setBrightness(std::max(avg / 10.f, 0.f));
+float avg = hasActive ? (sumClamped / 4.f) : 0.f;
+avg = clamp(avg, -10.f, 10.f);
+outputs[AVGOUT_OUTPUT].setVoltage(avg);
 
-    float delta = sumVoltage - slewVoltage;
-    delta = clamp(delta, -slewRate, slewRate);
-    slewVoltage += delta;
+lights[AVGLEDRED_LIGHT].setBrightness(std::max(-avg / 10.f, 0.f));
+lights[AVGLEDGREEN_LIGHT].setBrightness(std::max(avg / 10.f, 0.f));
 
-    outputs[SLEWOUT_OUTPUT].setVoltage(clamp(slewVoltage, -10.f, 10.f));
-    lights[SLEWLEDRED_LIGHT].setBrightnessSmooth(std::max(-slewVoltage / 10.f, 0.f), args.sampleTime);
-    lights[SLEWLEDGREEN_LIGHT].setBrightnessSmooth(std::max(slewVoltage / 10.f, 0.f), args.sampleTime);
+float delta = sumClamped - slewVoltage;
+delta = clamp(delta, -slewRate, slewRate);
+slewVoltage += delta;
+
+slewVoltage = clamp(slewVoltage, -10.f, 10.f);
+outputs[SLEWOUT_OUTPUT].setVoltage(slewVoltage);
+
+lights[SLEWLEDRED_LIGHT].setBrightnessSmooth(std::max(-slewVoltage / 10.f, 0.f), args.sampleTime);
+lights[SLEWLEDGREEN_LIGHT].setBrightnessSmooth(std::max(slewVoltage / 10.f, 0.f), args.sampleTime);
 }
 };
 
