@@ -113,16 +113,16 @@ QuadDeviant() {
     configSwitch(BUS4_PARAM, 0.f, 1.f, 0.f, "Bus 4");
 
     // --- Top knobs ---
-    configParam(TOP1_PARAM, 0.f, 1.f, 1.f, "Top 1", "%", 0.f, 100.f);
-    configParam(TOP2_PARAM, 0.f, 1.f, 1.f, "Top 2", "%", 0.f, 100.f);
-    configParam(TOP3_PARAM, 0.f, 1.f, 1.f, "Top 3", "%", 0.f, 100.f);
-    configParam(TOP4_PARAM, 0.f, 1.f, 1.f, "Top 4", "%", 0.f, 100.f);
+    configParam(TOP1_PARAM, -5.f, 5.f, 5.f, "Top 1", "v");
+    configParam(TOP2_PARAM, -5.f, 5.f, 5.f, "Top 2", "v");
+    configParam(TOP3_PARAM, -5.f, 5.f, 5.f, "Top 3", "v");
+    configParam(TOP4_PARAM, -5.f, 5.f, 5.f, "Top 4", "v");
 
     // --- Bottom knobs ---
-    configParam(BOTTOM1_PARAM, 0.f, 1.f, 0.f, "Bottom 1", "%", 0.f, 100.f);
-    configParam(BOTTOM2_PARAM, 0.f, 1.f, 0.f, "Bottom 2", "%", 0.f, 100.f);
-    configParam(BOTTOM3_PARAM, 0.f, 1.f, 0.f, "Bottom 3", "%", 0.f, 100.f);
-    configParam(BOTTOM4_PARAM, 0.f, 1.f, 0.f, "Bottom 4", "%", 0.f, 100.f);
+    configParam(BOTTOM1_PARAM, -5.f, 5.f, -5.f, "Bottom 1", "v");
+    configParam(BOTTOM2_PARAM, -5.f, 5.f, -5.f, "Bottom 2", "v");
+    configParam(BOTTOM3_PARAM, -5.f, 5.f, -5.f, "Bottom 3", "v");
+    configParam(BOTTOM4_PARAM, -5.f, 5.f, -5.f, "Bottom 4", "v");
 
     // --- Range switches ---
     configSwitch(RANGE1_PARAM, 0.f, 2.f, 0.f, "Range 1", {"5vpp", "10vpp", "20vpp"});
@@ -178,10 +178,16 @@ float slewVoltage = 0.f;           // Last slew output
 const float slewRate = 0.0001f;       // Max volts per sample (adjust for speed)
 
 
-// Rescale helper: 0-1 param -> -5V to 5V
-float paramToVoltage(float p) {
-    return -5.f + p * 10.f;
+// -5..+5 param -> 0..1 (original behavior)
+inline float paramTo01(float p) {
+    return clamp((p + 5.f) / 10.f, 0.f, 1.f);
 }
+
+// 0..1 -> -5..+5 (same as original internal voltage)
+inline float norm01ToVoltage(float n) {
+    return -5.f + n * 10.f;
+}
+
 
 void onReset() override {
     // --- Turn off all LEDs except bus LEDs ---
@@ -220,14 +226,12 @@ float rangeScale(float voltage, float rangeParam) {
     float ranges[3] = {2.5f, 5.f, 10.f};  // ±2.5V, ±5V, ±10V
     return clamp(voltage * (ranges[(int)rangeParam] / 5.f), -ranges[(int)rangeParam], ranges[(int)rangeParam]);
 }
-
 void process(const ProcessArgs &args) override {
     // --- Bus buttons ---
     for (int i = 0; i < 4; i++) {
         if (busTrigger[i].process(params[BUS1_PARAM + i].getValue()))
             busState[i] = !busState[i];
 
-        // Only button LEDs light up immediately
         lights[BUS1LED_LIGHT + i].setBrightness(busState[i] ? 1.f : 0.f);
     }
 
@@ -251,132 +255,105 @@ void process(const ProcessArgs &args) override {
         lastBang[i] = normalizedClocks[i];
 
         if (bangTriggered) {
-            // Compute channel voltage
-            float topValue    = paramToVoltage(params[TOP1_PARAM + i].getValue()) + inputs[TOPCV1_INPUT + i].getVoltage();
-            float bottomValue = paramToVoltage(params[BOTTOM1_PARAM + i].getValue()) + inputs[BOTTOMCV1_INPUT + i].getVoltage();
-            if (bottomValue >= topValue) bottomValue = topValue;
 
-            float rawVoltage = clamp(bottomValue + (topValue - bottomValue) * random::uniform(), -5.f, 5.f);
-            randomVoltage[i] = rangeScale(rawVoltage, params[RANGE1_PARAM + i].getValue());
+            // 🔥 NORMALIZE PARAMS BACK TO 0..1 🔥
+            float topNorm = paramTo01(params[TOP1_PARAM + i].getValue());
+            float botNorm = paramTo01(params[BOTTOM1_PARAM + i].getValue());
 
-            // --- Channel output always active ---
+            float topValue =
+                norm01ToVoltage(topNorm) +
+                inputs[TOPCV1_INPUT + i].getVoltage();
+
+            float bottomValue =
+                norm01ToVoltage(botNorm) +
+                inputs[BOTTOMCV1_INPUT + i].getVoltage();
+
+            if (bottomValue >= topValue)
+                bottomValue = topValue;
+
+            float rawVoltage = clamp(
+                bottomValue + (topValue - bottomValue) * random::uniform(),
+                -5.f, 5.f
+            );
+
+            randomVoltage[i] =
+                rangeScale(rawVoltage, params[RANGE1_PARAM + i].getValue());
+
             outputs[OUT1_OUTPUT + i].setVoltage(randomVoltage[i]);
 
-            // --- Rectified channel LEDs ---
             int ledBase = LED1RED_LIGHT + i * 2;
             float maxRange = rangeScale(10.f, params[RANGE1_PARAM + i].getValue());
-            lights[ledBase].setBrightness(std::max(-randomVoltage[i] / maxRange, 0.f));       // red = negative
-            lights[ledBase + 1].setBrightness(std::max(randomVoltage[i] / maxRange, 0.f));    // green = positive
+
+            lights[ledBase].setBrightness(std::max(-randomVoltage[i] / maxRange, 0.f));
+            lights[ledBase + 1].setBrightness(std::max(randomVoltage[i] / maxRange, 0.f));
         }
     }
 
-	/////// CV BUS /////////
+    /////// CV BUS /////////
 
-    // --- SUM output after all channels processed ---
     float sumVoltage = 0.f;
-    for (int i = 0; i < 4; i++) {
-        // Only include channels that are not muted
-	sumVoltage += busState[i] ? randomVoltage[i] : 0.f;
-    }
+    for (int i = 0; i < 4; i++)
+        sumVoltage += busState[i] ? randomVoltage[i] : 0.f;
+
     outputs[SUMOUT_OUTPUT].setVoltage(clamp(sumVoltage, -10.f, 10.f));
-	lights[SUMLEDRED_LIGHT].setBrightness(std::max(-sumVoltage / 10.f, 0.f));
-	lights[SUMLEDGREEN_LIGHT].setBrightness(std::max(sumVoltage / 10.f, 0.f));
+    lights[SUMLEDRED_LIGHT].setBrightness(std::max(-sumVoltage / 10.f, 0.f));
+    lights[SUMLEDGREEN_LIGHT].setBrightness(std::max(sumVoltage / 10.f, 0.f));
 
+    float invSum = -sumVoltage;
+    outputs[INVSUMOUT_OUTPUT].setVoltage(invSum);
+    lights[INVLEDRED_LIGHT].setBrightness(std::max(-invSum / 10.f, 0.f));
+    lights[INVLEDGREEN_LIGHT].setBrightness(std::max(invSum / 10.f, 0.f));
 
-	// --- INVERSE SUM output ---
-	float invSum = -sumVoltage;
-	outputs[INVSUMOUT_OUTPUT].setVoltage(invSum);
-	lights[INVLEDRED_LIGHT].setBrightness(std::max(-invSum / 10.f, 0.f));
-	lights[INVLEDGREEN_LIGHT].setBrightness(std::max(invSum / 10.f, 0.f));
+    bool hasActive = false;
+    float maxV = -10.f;
+    float minV = 10.f;
 
-	// --- MAX output (respect bus mutes) ---
-	bool hasActiveChannel = false;
-	float maxVoltage = -10.f;  // start from lowest possible
+    for (int i = 0; i < 4; i++) {
+        if (!busState[i]) continue;
+        hasActive = true;
+        maxV = std::max(maxV, randomVoltage[i]);
+        minV = std::min(minV, randomVoltage[i]);
+    }
 
-	for (int i = 0; i < 4; i++) {
-	    if (busState[i]) {  // only include channels that are not muted
-	        if (!hasActiveChannel || randomVoltage[i] > maxVoltage) {
-	            maxVoltage = randomVoltage[i];
-	            hasActiveChannel = true;
-	        }
-	    }
-	}
+    if (!hasActive) maxV = minV = 0.f;
 
-	// If no channels are active, output 0
-	if (!hasActiveChannel) maxVoltage = 0.f;
+    outputs[MAXOUT_OUTPUT].setVoltage(maxV);
+    outputs[MINOUT_OUTPUT].setVoltage(minV);
 
-	// Clamp and set output
-	maxVoltage = clamp(maxVoltage, -10.f, 10.f);
-	outputs[MAXOUT_OUTPUT].setVoltage(maxVoltage);
-	lights[MAXLEDRED_LIGHT].setBrightness(std::max(-maxVoltage / 10.f, 0.f));   // Red = negative
-	lights[MAXLEDGREEN_LIGHT].setBrightness(std::max(maxVoltage / 10.f, 0.f));    // Green = positive
+    lights[MAXLEDRED_LIGHT].setBrightness(std::max(-maxV / 10.f, 0.f));
+    lights[MAXLEDGREEN_LIGHT].setBrightness(std::max(maxV / 10.f, 0.f));
+    lights[MINLEDRED_LIGHT].setBrightness(std::max(-minV / 10.f, 0.f));
+    lights[MINLEDGREEN_LIGHT].setBrightness(std::max(minV / 10.f, 0.f));
 
-	// --- MIN output (respect bus mutes) ---
-	hasActiveChannel = false;
-	float minVoltage = 10.f;  // start from highest possible
+    float pos = std::max(sumVoltage, 0.f);
+    float neg = std::min(sumVoltage, 0.f);
 
-	for (int i = 0; i < 4; i++) {
-	    if (busState[i]) {  // only include channels that are not muted
-	        if (!hasActiveChannel || randomVoltage[i] < minVoltage) {
-	            minVoltage = randomVoltage[i];
-	            hasActiveChannel = true;
-	        }
-	    }
-	}
+    outputs[POSOUT_OUTPUT].setVoltage(pos);
+    outputs[NEGOUT_OUTPUT].setVoltage(neg);
 
-	// If no channels are active, output 0
-	if (!hasActiveChannel) minVoltage = 0.f;
+    lights[POSLEDGREEN_LIGHT].setBrightness(pos / 10.f);
+    lights[NEGLEDRED_LIGHT].setBrightness(-neg / 10.f);
 
-	// Clamp and set output
-	minVoltage = clamp(minVoltage, -10.f, 10.f);
-	outputs[MINOUT_OUTPUT].setVoltage(minVoltage);
-	lights[MINLEDRED_LIGHT].setBrightness(std::max(-minVoltage / 10.f, 0.f));   // Red = negative
-	lights[MINLEDGREEN_LIGHT].setBrightness(std::max(minVoltage / 10.f, 0.f));   // Green = positive
+    float full = std::abs(sumVoltage);
+    outputs[FULLOUT_OUTPUT].setVoltage(full);
+    outputs[INVFULLOUT_OUTPUT].setVoltage(-full);
 
-	// --- POS output (half-wave of sum) ---
-	float posVoltage = std::max(sumVoltage, 0.f);  // only positive part
-	outputs[POSOUT_OUTPUT].setVoltage(posVoltage);
-	lights[POSLEDGREEN_LIGHT].setBrightness(std::min(posVoltage / 10.f, 1.f));  // green = positive
+    lights[FULLLEDGREEN_LIGHT].setBrightness(full / 10.f);
+    lights[INVFULLLEDRED_LIGHT].setBrightness(full / 10.f);
 
-	// --- NEG output (half-wave negative of sum) ---
-	float negVoltage = std::min(sumVoltage, 0.f);  // only negative part
-	outputs[NEGOUT_OUTPUT].setVoltage(negVoltage);
-	lights[NEGLEDRED_LIGHT].setBrightness(std::min(-negVoltage / 10.f, 1.f)); // red = negative
+    float avg = hasActive ? (sumVoltage / 4.f) : 0.f;
+    outputs[AVGOUT_OUTPUT].setVoltage(avg);
 
-	float fullVoltage = std::abs(sumVoltage);
-	outputs[FULLOUT_OUTPUT].setVoltage(fullVoltage);
-	lights[FULLLEDGREEN_LIGHT].setBrightness(fullVoltage / 10.f); // green = positive
+    lights[AVGLEDRED_LIGHT].setBrightness(std::max(-avg / 10.f, 0.f));
+    lights[AVGLEDGREEN_LIGHT].setBrightness(std::max(avg / 10.f, 0.f));
 
-	// --- INVERSE FULL output (inverted full-wave of sum) ---
-	float invFullVoltage = -std::abs(sumVoltage);
-	outputs[INVFULLOUT_OUTPUT].setVoltage(invFullVoltage);
-	lights[INVFULLLEDRED_LIGHT].setBrightness(std::max(-invFullVoltage / 10.f, 0.f));   // Red = negative
-	lights[INVFULLLEDGREEN_LIGHT].setBrightness(std::max(invFullVoltage / 10.f, 0.f)); // Green = positive (should be 0)
+    float delta = sumVoltage - slewVoltage;
+    delta = clamp(delta, -slewRate, slewRate);
+    slewVoltage += delta;
 
-	// --- AVG output (average of active channels) ---
-	float sumActive = 0.f;
-	int countActive = 0;
-	for (int i = 0; i < 4; i++) {
-	    if (busState[i]) {          // only include active channels
-	        sumActive += randomVoltage[i];
-	        countActive++;
-	    }
-	}
-	float avgVoltage = (countActive > 0) ? (sumActive / countActive) : 0.f;
-	avgVoltage = clamp(avgVoltage, -10.f, 10.f);
-	outputs[AVGOUT_OUTPUT].setVoltage(avgVoltage);
-	lights[AVGLEDRED_LIGHT].setBrightness(std::max(-avgVoltage / 10.f, 0.f));   // Red = negative
-	lights[AVGLEDGREEN_LIGHT].setBrightness(std::max(avgVoltage / 10.f, 0.f));  // Green = positive
-
-	// --- SLEW output (SUM voltage passed through fixed slew) ---
-	float delta = sumVoltage - slewVoltage;
-	if (delta > slewRate) delta = slewRate;
-	if (delta < -slewRate) delta = -slewRate;
-	slewVoltage += delta;
-
-	outputs[SLEWOUT_OUTPUT].setVoltage(clamp(slewVoltage, -10.f, 10.f));
-	lights[SLEWLEDRED_LIGHT].setBrightnessSmooth(std::max(-slewVoltage / 10.f, 0.f), args.sampleTime);
-	lights[SLEWLEDGREEN_LIGHT].setBrightnessSmooth(std::max(slewVoltage / 10.f, 0.f), args.sampleTime);
+    outputs[SLEWOUT_OUTPUT].setVoltage(clamp(slewVoltage, -10.f, 10.f));
+    lights[SLEWLEDRED_LIGHT].setBrightnessSmooth(std::max(-slewVoltage / 10.f, 0.f), args.sampleTime);
+    lights[SLEWLEDGREEN_LIGHT].setBrightnessSmooth(std::max(slewVoltage / 10.f, 0.f), args.sampleTime);
 }
 };
 
