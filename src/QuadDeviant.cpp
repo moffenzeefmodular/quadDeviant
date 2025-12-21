@@ -348,11 +348,16 @@ lights[SLEWLEDGREEN_LIGHT].setBrightnessSmooth(std::max(slewVoltage / 10.f, 0.f)
 
 struct QuadDeviantWidget : ModuleWidget {
 
-	    // Store pointers to ParamQuantities for dynamic labels
+    // Store pointers to ParamQuantities for dynamic labels
     ParamQuantity* bus1Q = nullptr;
     ParamQuantity* bus2Q = nullptr;
     ParamQuantity* bus3Q = nullptr;
     ParamQuantity* bus4Q = nullptr;
+
+    // 🔴 ADDED: knob + range ParamQuantities
+    ParamQuantity* topQ[4]    = {};
+    ParamQuantity* bottomQ[4] = {};
+    ParamQuantity* rangeQ[4]  = {};
 
 	QuadDeviantWidget(QuadDeviant* module) {
 		setModule(module);
@@ -462,7 +467,25 @@ struct QuadDeviantWidget : ModuleWidget {
             bus2Q = module->paramQuantities[QuadDeviant::BUS2_PARAM];
             bus3Q = module->paramQuantities[QuadDeviant::BUS3_PARAM];
             bus4Q = module->paramQuantities[QuadDeviant::BUS4_PARAM];
+
+               // 🔴 ADDED: cache knob + range quantities
+            for (int i = 0; i < 4; i++) {
+                topQ[i]    = module->paramQuantities[QuadDeviant::TOP1_PARAM + i];
+                bottomQ[i] = module->paramQuantities[QuadDeviant::BOTTOM1_PARAM + i];
+                rangeQ[i]  = module->paramQuantities[QuadDeviant::RANGE1_PARAM + i];
+            }
         }
+    }
+// 🔴 ADDED: display-only scaling helper
+    static void applyRangeLabel(ParamQuantity* pq, int range) {
+        if (!pq) return;
+
+        switch (range) {
+            case 0: pq->displayMultiplier = 5.f;  pq->displayOffset = -2.5f; break;
+            case 1: pq->displayMultiplier = 10.f; pq->displayOffset = -5.f;  break;
+            case 2: pq->displayMultiplier = 20.f; pq->displayOffset = -10.f; break;
+        }
+        pq->unit = " V";
     }
 
    void step() override {
@@ -480,6 +503,13 @@ struct QuadDeviantWidget : ModuleWidget {
                     ? ("Ch. " + std::to_string(i + 1) + " (ON)")
                     : ("Ch. " + std::to_string(i + 1) + " (OFF)");
             }
+        }
+
+              // 🔴 ADDED: update knob numeric display from range switch
+        for (int i = 0; i < 4; i++) {
+            int range = (int)m->params[QuadDeviant::RANGE1_PARAM + i].getValue();
+            applyRangeLabel(topQ[i], range);
+            applyRangeLabel(bottomQ[i], range);
         }
     }
 };
