@@ -113,16 +113,16 @@ QuadDeviant() {
     configSwitch(BUS4_PARAM, 0.f, 1.f, 0.f, "Bus 4");
 
     // --- Top knobs ---
-    configParam(TOP1_PARAM, -5.f, 5.f, 5.f, "Top 1", "v");
-    configParam(TOP2_PARAM, -5.f, 5.f, 5.f, "Top 2", "v");
-    configParam(TOP3_PARAM, -5.f, 5.f, 5.f, "Top 3", "v");
-    configParam(TOP4_PARAM, -5.f, 5.f, 5.f, "Top 4", "v");
+    configParam(TOP1_PARAM, 0.f, 1.f, 1.f, "Top 1", "v");
+    configParam(TOP2_PARAM, 0.f, 1.f, 1.f, "Top 2", "v");
+    configParam(TOP3_PARAM, 0.f, 1.f, 1.f, "Top 3", "v");
+    configParam(TOP4_PARAM, 0.f, 1.f, 1.f, "Top 4", "v");
 
     // --- Bottom knobs ---
-    configParam(BOTTOM1_PARAM, -5.f, 5.f, -5.f, "Bottom 1", "v");
-    configParam(BOTTOM2_PARAM, -5.f, 5.f, -5.f, "Bottom 2", "v");
-    configParam(BOTTOM3_PARAM, -5.f, 5.f, -5.f, "Bottom 3", "v");
-    configParam(BOTTOM4_PARAM, -5.f, 5.f, -5.f, "Bottom 4", "v");
+    configParam(BOTTOM1_PARAM, 0.f, 1.f, 0.f, "Bottom 1", "v");
+    configParam(BOTTOM2_PARAM, 0.f, 1.f, 0.f, "Bottom 2", "v");
+    configParam(BOTTOM3_PARAM, 0.f, 1.f, 0.f, "Bottom 3", "v");
+    configParam(BOTTOM4_PARAM, 0.f, 1.f, 0.f, "Bottom 4", "v");
 
     // --- Range switches ---
     configSwitch(RANGE1_PARAM, 0.f, 2.f, 0.f, "Range 1", {"5vpp", "10vpp", "20vpp"});
@@ -178,16 +178,10 @@ float slewVoltage = 0.f;           // Last slew output
 const float slewRate = 0.0001f;       // Max volts per sample (adjust for speed)
 
 
-// -5..+5 param -> 0..1 (original behavior)
-inline float paramTo01(float p) {
-    return clamp((p + 5.f) / 10.f, 0.f, 1.f);
+// Rescale helper: 0-1 param -> -5V to 5V
+float paramToVoltage(float p) {
+    return -5.f + p * 10.f;
 }
-
-// 0..1 -> -5..+5 (same as original internal voltage)
-inline float norm01ToVoltage(float n) {
-    return -5.f + n * 10.f;
-}
-
 
 void onReset() override {
     // --- Turn off all LEDs except bus LEDs ---
@@ -226,12 +220,14 @@ float rangeScale(float voltage, float rangeParam) {
     float ranges[3] = {2.5f, 5.f, 10.f};  // ±2.5V, ±5V, ±10V
     return clamp(voltage * (ranges[(int)rangeParam] / 5.f), -ranges[(int)rangeParam], ranges[(int)rangeParam]);
 }
+
 void process(const ProcessArgs &args) override {
     // --- Bus buttons ---
     for (int i = 0; i < 4; i++) {
         if (busTrigger[i].process(params[BUS1_PARAM + i].getValue()))
             busState[i] = !busState[i];
 
+        // Only button LEDs light up immediately
         lights[BUS1LED_LIGHT + i].setBrightness(busState[i] ? 1.f : 0.f);
     }
 
@@ -255,41 +251,26 @@ void process(const ProcessArgs &args) override {
         lastBang[i] = normalizedClocks[i];
 
         if (bangTriggered) {
+            // Compute channel voltage
+            float topValue    = paramToVoltage(params[TOP1_PARAM + i].getValue()) + inputs[TOPCV1_INPUT + i].getVoltage();
+            float bottomValue = paramToVoltage(params[BOTTOM1_PARAM + i].getValue()) + inputs[BOTTOMCV1_INPUT + i].getVoltage();
+            if (bottomValue >= topValue) bottomValue = topValue;
 
-            // 🔥 NORMALIZE PARAMS BACK TO 0..1 🔥
-            float topNorm = paramTo01(params[TOP1_PARAM + i].getValue());
-            float botNorm = paramTo01(params[BOTTOM1_PARAM + i].getValue());
+            float rawVoltage = clamp(bottomValue + (topValue - bottomValue) * random::uniform(), -5.f, 5.f);
+            randomVoltage[i] = rangeScale(rawVoltage, params[RANGE1_PARAM + i].getValue());
 
-            float topValue =
-                norm01ToVoltage(topNorm) +
-                inputs[TOPCV1_INPUT + i].getVoltage();
-
-            float bottomValue =
-                norm01ToVoltage(botNorm) +
-                inputs[BOTTOMCV1_INPUT + i].getVoltage();
-
-            if (bottomValue >= topValue)
-                bottomValue = topValue;
-
-            float rawVoltage = clamp(
-                bottomValue + (topValue - bottomValue) * random::uniform(),
-                -5.f, 5.f
-            );
-
-            randomVoltage[i] =
-                rangeScale(rawVoltage, params[RANGE1_PARAM + i].getValue());
-
+            // --- Channel output always active ---
             outputs[OUT1_OUTPUT + i].setVoltage(randomVoltage[i]);
 
+            // --- Rectified channel LEDs ---
             int ledBase = LED1RED_LIGHT + i * 2;
             float maxRange = rangeScale(10.f, params[RANGE1_PARAM + i].getValue());
-
-            lights[ledBase].setBrightness(std::max(-randomVoltage[i] / maxRange, 0.f));
-            lights[ledBase + 1].setBrightness(std::max(randomVoltage[i] / maxRange, 0.f));
+            lights[ledBase].setBrightness(std::max(-randomVoltage[i] / maxRange, 0.f));       // red = negative
+            lights[ledBase + 1].setBrightness(std::max(randomVoltage[i] / maxRange, 0.f));    // green = positive
         }
     }
 
-/////// CV BUS /////////
+	/////// CV BUS /////////
 
 float sumVoltage = 0.f;
 for (int i = 0; i < 4; i++)
